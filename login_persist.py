@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import time
 
-PERSIST_VERSION = '2026-11-23a'
+PERSIST_VERSION = '2026-12-05a'
 COOKIE = 'mb_auth'
 TTL = 24 * 3600
 
@@ -72,3 +72,41 @@ def run_js(st, js_html):
     except TypeError:
         import streamlit.components.v1 as comp
         comp.html(js_html, height=0)
+
+
+REFRESH_EVERY = 1800   # 로그인 상태로 쓰고 있으면 30분마다 쿠키를 새로 심어 24시간을 다시 센다
+
+
+def refresh_if_due(st, make_tok, every=None):
+    """로그인된 상태에서 화면이 갱신될 때마다 불린다. 마지막으로 심은 지 every초가 지났으면 새 쿠키를 심는다.
+    (처음 심은 것이 어떤 이유로 안 남았어도 다음 갱신 때 다시 심어 스스로 복구한다.)"""
+    try:
+        now = time.time()
+        last = st.session_state.get('_cookie_ts')
+        if last is not None and now - last < (every or REFRESH_EVERY):
+            return
+        tok = make_tok()
+        if tok:
+            st.session_state['_cookie_ts'] = now
+            run_js(st, cookie_js(tok, TTL))
+    except Exception:
+        pass
+
+
+_STATUS_HTML = """<div id=s style="font:12px sans-serif;color:#666"></div><script>(function(){
+var m=document.cookie.match(/(?:^|; )%s=([^;]*)/),e=document.getElementById('s');
+if(!m){e.textContent='로그인 유지 표시: 없음 (이 브라우저를 새로 열면 로그인 화면이 나옵니다)';return;}
+try{var b=m[1].split('.')[0].replace(/-/g,'+').replace(/_/g,'/');while(b.length%%4)b+='=';
+var t=decodeURIComponent(escape(atob(b))).split('|');var left=parseInt(t[t.length-2])-Date.now()/1000;
+if(left<=0){e.textContent='로그인 유지 표시: 만료됨';return;}
+e.textContent='로그인 유지 표시: 있음 (약 '+Math.floor(left/3600)+'시간 '+Math.floor(left%%3600/60)+'분 남음)';}
+catch(x){e.textContent='로그인 유지 표시: 있음';}})();</script>"""
+
+
+def status_caption(st):
+    """사이드바에 '이 브라우저에 로그인 유지 표시가 실제로 있는지, 몇 시간 남았는지'를 보여 준다."""
+    try:
+        import streamlit.components.v1 as comp
+        comp.html(_STATUS_HTML.replace('%s', COOKIE).replace('%%', '%'), height=22)
+    except Exception:
+        pass
