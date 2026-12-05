@@ -234,13 +234,19 @@ def require_access(app):
         if u:
             u["_app"] = app
             st.session_state["_user"] = u
+            st.session_state["_cookie_ts"] = 0          # 이 화면에서 곧바로 24시간을 새로 센다
             st.rerun()
     if me and me.get("_app") == app:
         _tok = st.session_state.pop("_set_cookie", None)
         if _tok:                                  # 로그인 직후 한 번: 로그인 유지 쿠키를 심는다
             LP.run_js(st, LP.cookie_js(_tok, LP.TTL))
+            st.session_state["_cookie_ts"] = __import__("time").time()
+        elif key and me.get("code_hash"):         # 쓰는 동안 30분마다 새로 심어 24시간을 다시 센다(안 남았으면 복구)
+            LP.refresh_if_due(st, lambda: LP.make_token(me["login_id"], me["code_hash"], key))
         with st.sidebar:
             st.caption(f"로그인: {me['login_id']} ({me['uid']}번)")
+            if key:
+                LP.status_caption(st)
             if st.button("로그아웃"):
                 st.session_state.pop("_user", None)
                 st.session_state["_clear_cookie"] = True
