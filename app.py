@@ -91,7 +91,7 @@ if run:
         st.error(res["error"])
         st.stop()
     st.session_state.update(res=res, header=header, rows=rows, msgs=msgs, name=name.strip(), seed=seed_text,
-                            minart=int(minart), gap=int(gap), final=None, secs=time.time() - t0)
+                            minart=int(minart), gap=int(gap), final=None, secs=time.time() - t0, keep_iso=[], adopted=[])
     ends = [e.strip().replace(" ", "") for e in auto_end.split(",") if e.strip()]
     auto = [r[1] for r in res["t2"] if ends and r[1].replace(" ", "").endswith(tuple(ends))]
     if auto:
@@ -125,9 +125,30 @@ st.header("1단계. 예시 호칭의 기간")
 st.caption("시작일·종료일은 그 호칭이 인용문 문장에 처음·마지막으로 나온 날짜입니다. 호칭이 실제로 시작·종료된 날과는 며칠 어긋날 수 있습니다.")
 df1 = pd.DataFrame(res["t1"], columns=res["T1"])
 st.dataframe(df1, width="stretch", hide_index=True)
-if res["t3"]:
-    with st.expander(f"배제된 외톨이 1건 ({len(res['t3'])}건)"):
-        st.dataframe(pd.DataFrame(res["t3"], columns=res["T3"]), width="stretch", hide_index=True)
+_cur = st.session_state.get("final") or res
+if _cur["t3"] or st.session_state.get("keep_iso"):
+    with st.expander(f"배제된 외톨이 1건 ({len(_cur['t3'])}건) — 필요한 것은 선택해서 호칭 목록에 포함할 수 있습니다"):
+        st.caption("앞뒤 기사와 멀리 떨어져 혼자 나온 1건이라 구간에서 뺀 것입니다. 실제로 쓴 호칭이라고 판단되면 '선정'에 체크하고 아래 버튼을 누르세요. "
+                   "선택한 건은 시작일과 종료일이 같은 1건짜리 구간으로 1단계·3단계 표에 들어갑니다. (이미 포함한 것은 목록에서 사라집니다)")
+        if st.session_state.get("keep_iso"):
+            st.write("직접 포함한 외톨이: " + ", ".join(f"{h} {d}" for h, d in st.session_state["keep_iso"]))
+        if _cur["t3"]:
+            _d3 = pd.DataFrame(_cur["t3"], columns=_cur["T3"])
+            _d3.insert(0, "선정(O/X)", False)
+            _ed3 = st.data_editor(_d3, width="stretch", hide_index=True, key="iso_editor",
+                                  disabled=[c for c in _d3.columns if c != "선정(O/X)"],
+                                  column_config={"선정(O/X)": st.column_config.CheckboxColumn("선정", default=False)})
+            _pick = _ed3.loc[_ed3["선정(O/X)"], ["호칭", "날짜"]].values.tolist()
+            if st.button("선택한 외톨이를 포함하여 다시 계산", disabled=not _pick, key="iso_go"):
+                _keep = [list(x) for x in st.session_state.get("keep_iso", [])] + [[h, str(d)] for h, d in _pick]
+                with st.spinner("다시 계산 중입니다…"):
+                    st.session_state["final"] = hc.analyze(st.session_state["header"], st.session_state["rows"],
+                                                           st.session_state["name"], st.session_state["seed"],
+                                                           minart=st.session_state["minart"],
+                                                           adopted=st.session_state.get("adopted", []),
+                                                           isolated_gap=st.session_state["gap"], keep_iso=_keep)
+                    st.session_state["keep_iso"] = _keep
+                st.rerun()
 
 # ── 2단계 ──
 st.header("2단계. 예시에 없는 호칭 후보")
@@ -147,7 +168,8 @@ else:
             st.session_state["final"] = hc.analyze(st.session_state["header"], st.session_state["rows"],
                                                    st.session_state["name"], st.session_state["seed"],
                                                    minart=st.session_state["minart"], adopted=adopted,
-                                                   isolated_gap=st.session_state["gap"])
+                                                   isolated_gap=st.session_state["gap"],
+                                                   keep_iso=st.session_state.get("keep_iso", []))
             st.session_state["adopted"] = adopted
 
 # ── 3단계 ──
@@ -164,12 +186,13 @@ st.download_button("엑셀로 내려받기", data=hc.build_xlsx(shown),
 
 # ── 호칭 망라 목록 ──
 st.header("호칭 망라 목록 (성명 뒤에 나온 호칭 전부)")
-st.caption("예시 리스트와 관계없이, 지정발언자 성명 바로 뒤에 나온 호칭을 빠짐없이 모아 같은 직책 후보끼리 묶어 보여 줍니다. "
+st.caption("지정발언자 성명 바로 뒤에 나온 호칭을 빠짐없이 모아 같은 직책 후보끼리 묶어 보여 줍니다. "
            "'인용문 문장 기준'은 매직박스가 발언을 찾는 근거와 같은 조건(호칭 뒤 조사 + 큰따옴표 인용)이고, '전체 기준'은 인용문이 없는 문장까지 포함한 참고용입니다. "
-           "성명 앞에 나온 호칭은 인용문 호칭이 아니므로 3번 시트에 따로 모읍니다. 묶음(수정) 칸은 직접 고쳐 쓰시라는 칸입니다.")
+           "성명 앞에 나온 호칭은 인용문 호칭이 아니므로 3번 시트에 따로 모읍니다. 예시 리스트와 2단계에서 채택한 호칭의 끝말도 인식에 반영하므로, 호칭을 더 채택한 뒤에는 이 버튼을 다시 눌러 목록을 새로 만드세요. 묶음(수정) 칸은 직접 고쳐 쓰시라는 칸입니다.")
 if st.button("망라 목록 만들기", key="mg_go"):
     with st.spinner("만드는 중입니다…"):
-        st.session_state["mg"] = mg.analyze_mangra(st.session_state["header"], st.session_state["rows"], st.session_state["name"])
+        st.session_state["mg"] = mg.analyze_mangra(st.session_state["header"], st.session_state["rows"], st.session_state["name"],
+                                                    st.session_state["seed"], st.session_state.get("adopted", []))
 mgr = st.session_state.get("mg")
 if mgr:
     st.success(f"{mgr['name']} 언급 기사 {mgr['articles']:,}건에서 직책 묶음 {len(mgr['rows'])}개를 찾았습니다.")
