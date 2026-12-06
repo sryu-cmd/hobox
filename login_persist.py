@@ -110,3 +110,34 @@ def status_caption(st):
         comp.html(_STATUS_HTML.replace('%s', COOKIE).replace('%%', '%'), height=22)
     except Exception:
         pass
+
+
+def why_not(st, key, lookup, now=None):
+    """로그인 화면이 떴을 때 '왜 자동 로그인이 안 됐는지'를 한 줄로 알려 준다(쿠키 값은 보여 주지 않는다).
+    lookup(user) -> 지금 그 사용자의 비밀번호/접속코드 재료(없으면 None)."""
+    if not key:
+        return '서버 설정(LOGIN_KEY)이 없거나 16자 미만이라 로그인 유지가 꺼져 있음'
+    try:
+        ck = st.context.cookies
+        names = sorted(ck.keys())
+        tok = ck.get(COOKIE)
+    except Exception as e:
+        return f'서버가 브라우저 쿠키를 읽지 못함({type(e).__name__})'
+    if not tok:
+        return f'서버에 도착한 쿠키 중 {COOKIE} 없음 (도착한 쿠키 이름: {", ".join(names) or "없음"})'
+    try:
+        body, sig = tok.split('.', 1)
+    except Exception:
+        return '로그인 유지 표시의 형식이 이상함'
+    if not hmac.compare_digest(sig, _sig(key, body)):
+        return '서명이 맞지 않음(LOGIN_KEY가 바뀌었거나 표시가 손상됨)'
+    r = read_token(tok, key, now)
+    if not r:
+        return '로그인 유지 표시가 만료됨(24시간 경과)'
+    user, fp = r
+    cur = lookup(user)
+    if cur is None:
+        return f'표시는 유효하지만 계정 정보를 찾지 못함(계정 중지·삭제·저장소 읽기 실패 가능): {user}'
+    if _fp(cur) != fp:
+        return '표시는 유효하지만 비밀번호/접속 코드가 바뀐 것으로 판단됨'
+    return '표시가 유효함 — 자동 로그인 시도가 이미 한 번 쓰였거나 계정 권한(중지·앱 권한) 때문'
