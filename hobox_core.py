@@ -318,9 +318,10 @@ def _read_cols(header):
     return di, ti, tt, ui
 
 
-def analyze(header, data, name, seed_text, minart=3, adopted=(), isolated_gap=GAP):
+def analyze(header, data, name, seed_text, minart=3, adopted=(), isolated_gap=GAP, keep_iso=()):
     """header: 열 이름 목록, data: 행 목록. -> 결과 dict
-    adopted: 2단계에서 사용자가 채택한 예시 밖 호칭(표기 그대로) 목록."""
+    adopted: 2단계에서 사용자가 채택한 예시 밖 호칭(표기 그대로) 목록.
+    keep_iso: 배제된 외톨이 1건 중 사용자가 직접 포함하기로 한 것의 (호칭 표기, 날짜) 목록."""
     global TITLE_SUFFIX, BASE_SUFFIX
     with _LOCK:
         if BASE_SUFFIX is None:
@@ -337,12 +338,12 @@ def analyze(header, data, name, seed_text, minart=3, adopted=(), isolated_gap=GA
         extra = sorted({k for k in terms if re.fullmatch(r'[가-힣]{2,8}', k)}, key=len, reverse=True)
         TITLE_SUFFIX = re.compile(r'(' + '|'.join(extra) + '|' + BASE_SUFFIX.pattern[1:-2] + r')$')
         try:
-            return _analyze(header, data, name, terms, canon, minart, isolated_gap)
+            return _analyze(header, data, name, terms, canon, minart, isolated_gap, set(map(tuple, keep_iso)))
         finally:
             TITLE_SUFFIX = BASE_SUFFIX
 
 
-def _analyze(header, data, name, terms, canon, minart, isolated_gap):
+def _analyze(header, data, name, terms, canon, minart, isolated_gap, keep_iso=frozenset()):
     di, ti, tt, ui = _read_cols(header)
     by_c = collections.defaultdict(lambda: {'cur': {}, 'jeon': {}, 'surf': collections.defaultdict(lambda: [0, 0])})
     other = collections.defaultdict(lambda: {'cur': {}, 'jeon': {}, 'ex': []})
@@ -398,7 +399,9 @@ def _analyze(header, data, name, terms, canon, minart, isolated_gap):
             alld_dates = sorted(d for d, _ in arts.values())
             keep = []
             for sg in segs:
-                if len(sg) == 1:
+                if len(sg) == 1 and ((c if side == 'cur' else '전 ' + c), sg[0][0].isoformat()) in keep_iso:
+                    keep.append(sg)                      # 사용자가 외톨이 1건을 직접 포함하기로 함
+                elif len(sg) == 1:
                     d1, tit1 = sg[0]
                     k1 = next(k for k, v in arts.items() if v == (d1, tit1))
                     near = min(abs((d1 - x).days) for x in alld_dates if x != d1) if len(set(alld_dates)) > 1 else ''
@@ -409,6 +412,7 @@ def _analyze(header, data, name, terms, canon, minart, isolated_gap):
                 a, b = sg[0][0], sg[-1][0]
                 note = []
                 if c == '최고위원' and side == 'cur': note.append('수석최고위원도 "최고위원"으로 불리므로 수석 기간을 포함')
+                if len(sg) == 1: note.append('외톨이 1건을 직접 선택해 포함')
                 if a == first: note.append('자료 시작 전부터일 수 있음')
                 if b == last: note.append('자료 끝 이후에도 이어질 수 있음')
                 if side == 'cur':
@@ -575,3 +579,28 @@ def same_csv(res):
         if r[6] and r[6] not in seen:
             seen.add(r[6]); w.writerow([r[6], r[0], r[1], r[2], r[3]])
     return buf.getvalue().encode('utf-8-sig')
+
+
+import contextlib
+
+
+@contextlib.contextmanager
+def extended_suffix(seed_text, adopted=()):
+    """예시 리스트와 채택한 호칭의 끝말을 호칭 인식 규칙에 잠시 더한다(분석 함수와 같은 방식). 망라 목록에서도 같은 호칭을 인식하게 한다."""
+    global TITLE_SUFFIX, BASE_SUFFIX
+    with _LOCK:
+        if BASE_SUFFIX is None:
+            BASE_SUFFIX = TITLE_SUFFIX
+        terms, _canon, _j = parse_seed(seed_text or '')
+        keys = {k for k in terms if re.fullmatch(r'[가-힣]{2,8}', k)}
+        for a in adopted or ():
+            k = a.strip().replace(' ', '')
+            if re.fullmatch(r'[가-힣]{2,8}', k):
+                keys.add(k)
+        extra = sorted(keys, key=len, reverse=True)
+        if extra:
+            TITLE_SUFFIX = re.compile(r'(' + '|'.join(extra) + '|' + BASE_SUFFIX.pattern[1:-2] + r')$')
+        try:
+            yield
+        finally:
+            TITLE_SUFFIX = BASE_SUFFIX
