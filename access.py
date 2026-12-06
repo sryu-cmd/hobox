@@ -260,6 +260,10 @@ def require_access(app):
     if st.session_state.pop("_clear_cookie", False):      # 로그아웃 직후: 쿠키 삭제
         LP.run_js(st, LP.cookie_js("", 0))
     st.title("로그인")
+    if key:
+        _us = store.all()
+        st.caption("자동 로그인이 안 된 이유: " + LP.why_not(
+            st, key, lambda lid: next((u.get("code_hash") for u in _us.values() if u.get("login_id") == lid), None)))
     if st.session_state.get("_tries", 0) >= MAX_TRIES:
         st.error("시도 횟수를 넘었습니다. 창을 닫고 잠시 후 다시 열어 주세요.")
         st.stop()
