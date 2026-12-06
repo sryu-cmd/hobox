@@ -58,7 +58,12 @@ def _key(form):
     return compact or form.replace(' ', ''), ''
 
 
-def analyze_mangra(header, data, name):
+def analyze_mangra(header, data, name, seed_text='', adopted=()):
+    with hc.extended_suffix(seed_text, adopted):
+        return _analyze_mangra(header, data, name)
+
+
+def _analyze_mangra(header, data, name):
     di, ti, tt, ui = hc._read_cols(header)
     seen, hitsA, hitsB = set(), [], []
     n_art = 0
