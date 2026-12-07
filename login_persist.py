@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import time
 
-PERSIST_VERSION = '2026-12-05a'
+PERSIST_VERSION = '2026-12-07a'
 COOKIE = 'mb_auth'
 TTL = 24 * 3600
 
@@ -112,7 +112,7 @@ def status_caption(st):
         pass
 
 
-def why_not(st, key, lookup, now=None):
+def why_not(st, key, lookup, now=None, browser_tok=None):
     """로그인 화면이 떴을 때 '왜 자동 로그인이 안 됐는지'를 한 줄로 알려 준다(쿠키 값은 보여 주지 않는다).
     lookup(user) -> 지금 그 사용자의 비밀번호/접속코드 재료(없으면 None)."""
     if not key:
@@ -122,9 +122,12 @@ def why_not(st, key, lookup, now=None):
         names = sorted(ck.keys())
         tok = ck.get(COOKIE)
     except Exception as e:
-        return f'서버가 브라우저 쿠키를 읽지 못함({type(e).__name__})'
+        names, tok = [], None
+    if not tok and browser_tok:
+        tok = browser_tok          # 서버로는 안 왔지만 브라우저가 직접 알려 준 표시
     if not tok:
-        return f'서버에 도착한 쿠키 중 {COOKIE} 없음 (도착한 쿠키 이름: {", ".join(names) or "없음"})'
+        return (f'서버에 도착한 쿠키 중 {COOKIE} 없음 (도착한 쿠키 이름: {", ".join(names) or "없음"}); '
+                + ('브라우저에도 표시 없음' if browser_tok == '' else '브라우저 확인 중'))
     try:
         body, sig = tok.split('.', 1)
     except Exception:
@@ -141,3 +144,44 @@ def why_not(st, key, lookup, now=None):
     if _fp(cur) != fp:
         return '표시는 유효하지만 비밀번호/접속 코드가 바뀐 것으로 판단됨'
     return '표시가 유효함 — 자동 로그인 시도가 이미 한 번 쓰였거나 계정 권한(중지·앱 권한) 때문'
+
+
+# ───── 브라우저가 가진 로그인 유지 표시를 화면 쪽 자바스크립트가 직접 읽어서 알려 주는 방법 ─────
+# 일부 환경(Streamlit Community Cloud 등)에서는 브라우저에 표시가 있어도 서버가 받는 요청에 쿠키가 실리지 않는다.
+# 그래서 새 세션이 시작되면 화면 쪽 코드가 document.cookie 를 읽어 서버에 한 번 알려 준다.
+_READER_HTML = """<!doctype html><html><body><script>
+function send(t,d){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:t},d),'*');}
+send('streamlit:componentReady',{apiVersion:1});
+send('streamlit:setFrameHeight',{height:0});
+var sent=false;
+window.addEventListener('message',function(ev){
+  if(ev.data&&ev.data.type==='streamlit:render'&&!sent){
+    sent=true;
+    var m=document.cookie.match(/(?:^|; )__COOKIE__=([^;]*)/);
+    send('streamlit:setComponentValue',{value:m?m[1]:'',dataType:'json'});
+  }
+});
+</script></body></html>"""
+
+_COMP = None
+
+
+def _reader():
+    global _COMP
+    if _COMP is None:
+        import os, tempfile
+        import streamlit.components.v1 as comp
+        d = os.path.join(tempfile.gettempdir(), 'mb_cookie_reader_' + PERSIST_VERSION)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'index.html'), 'w', encoding='utf-8') as f:
+            f.write(_READER_HTML.replace('__COOKIE__', COOKIE))
+        _COMP = comp.declare_component('mb_cookie_reader', path=d)
+    return _COMP
+
+
+def browser_cookie(st):
+    """브라우저의 로그인 유지 표시. None=아직 읽는 중, ''=없음, 그 밖=표시 값."""
+    try:
+        return _reader()(key='mb_cookie_reader', default=None)
+    except Exception:
+        return ''
