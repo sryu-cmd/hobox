@@ -201,12 +201,14 @@ def _login_key():
     return str(k) if k and len(str(k)) >= 16 else None
 
 
-def _try_cookie_login(store, key, app):
-    """로그인 유지 쿠키가 맞으면 사용자 dict, 아니면 None. 계정 중지·권한 없음·접속 코드 변경 시에는 무효."""
-    try:
-        tok = st.context.cookies.get(LP.COOKIE)
-    except Exception:
-        return None
+def _try_cookie_login(store, key, app, tok=None):
+    """로그인 유지 쿠키가 맞으면 사용자 dict, 아니면 None. 계정 중지·권한 없음·접속 코드 변경 시에는 무효.
+    tok 를 주면 그 값을 쓰고(브라우저가 직접 알려 준 값), 없으면 서버로 온 쿠키를 읽는다."""
+    if tok is None:
+        try:
+            tok = st.context.cookies.get(LP.COOKIE)
+        except Exception:
+            return None
     if not tok:
         return None
     users = store.all()
@@ -251,19 +253,32 @@ def require_access(app):
                 st.session_state.pop("_user", None)
                 st.session_state["_clear_cookie"] = True
                 st.session_state["_auto_tried"] = True    # 이 화면에서는 쿠키로 다시 자동 로그인하지 않는다
+                st.session_state["_logged_out"] = True
                 st.rerun()
         if me.get("admin"):
             _admin_panel(store, me)
         return me
     if not store.all():
         _bootstrap(store)
+    _bt = None
+    if key and not st.session_state.get("_logged_out"):   # 서버로 쿠키가 안 오는 환경 대비: 브라우저가 직접 알려 주는 표시
+        _bt = LP.browser_cookie(st)
+        if _bt and not st.session_state.get("_bc_done"):
+            st.session_state["_bc_done"] = True
+            u = _try_cookie_login(store, key, app, tok=_bt)
+            if u:
+                u["_app"] = app
+                st.session_state["_user"] = u
+                st.session_state["_cookie_ts"] = 0
+                st.rerun()
     if st.session_state.pop("_clear_cookie", False):      # 로그아웃 직후: 쿠키 삭제
         LP.run_js(st, LP.cookie_js("", 0))
     st.title("로그인")
     if key:
         _us = store.all()
         st.caption("자동 로그인이 안 된 이유: " + LP.why_not(
-            st, key, lambda lid: next((u.get("code_hash") for u in _us.values() if u.get("login_id") == lid), None)))
+            st, key, lambda lid: next((u.get("code_hash") for u in _us.values() if u.get("login_id") == lid), None),
+            browser_tok=_bt))
     if st.session_state.get("_tries", 0) >= MAX_TRIES:
         st.error("시도 횟수를 넘었습니다. 창을 닫고 잠시 후 다시 열어 주세요.")
         st.stop()
