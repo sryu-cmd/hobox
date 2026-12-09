@@ -8,6 +8,7 @@
 배포 방법: 매직박스와 같다 (Streamlit Cloud 등).  로컬 테스트: streamlit run app.py
 """
 import os
+import re
 import time
 import pandas as pd
 import streamlit as st
@@ -52,6 +53,33 @@ def merge_files(files):
     return header, rows, msgs
 
 
+def period_tag(files, header, rows):
+    """출력 파일명에 붙일 기간 표시. 올린 파일 이름의 'YYYYMMDD-YYYYMMDD'를 우선 쓰고(여러 개면 가장 이른 시작일~가장 늦은 마침일),
+    파일 이름에 없으면 기사 날짜 열의 처음~마지막 날짜를 쓴다."""
+    st_, en_ = [], []
+    for f in files:
+        for a, b in re.findall(r"(\d{8})\s*[-~_\u2013]\s*(\d{8})", f.name):
+            st_.append(a); en_.append(b)
+    if st_:
+        return f"{min(st_)}-{max(en_)}"
+    try:
+        di = header.index("날짜") if "날짜" in header else header.index("일자")
+        ds = []
+        for r in rows:
+            m = re.search(r"(\d{4})\D?(\d{2})\D?(\d{2})", str(r[di]))
+            if m:
+                ds.append("".join(m.groups()))
+        if ds:
+            return f"{min(ds)}-{max(ds)}"
+    except Exception:
+        pass
+    return ""
+
+
+def fname(prefix, name, period, ext):
+    return f"{prefix}_{name}{(' ' + period) if period else ''}.{ext}"
+
+
 def to_df(header, rows):
     return pd.DataFrame(rows, columns=header)
 
@@ -91,7 +119,8 @@ if run:
         st.error(res["error"])
         st.stop()
     st.session_state.update(res=res, header=header, rows=rows, msgs=msgs, name=name.strip(), seed=seed_text,
-                            minart=int(minart), gap=int(gap), final=None, secs=time.time() - t0, keep_iso=[], adopted=[])
+                            minart=int(minart), gap=int(gap), final=None, secs=time.time() - t0, keep_iso=[], adopted=[],
+                            period=period_tag(files, header, rows))
     ends = [e.strip().replace(" ", "") for e in auto_end.split(",") if e.strip()]
     auto = [r[1] for r in res["t2"] if ends and r[1].replace(" ", "").endswith(tuple(ends))]
     if auto:
@@ -181,7 +210,7 @@ if final:
     st.dataframe(pd.DataFrame(final["t1"], columns=final["T1"]), width="stretch", hide_index=True)
 
 st.download_button("엑셀로 내려받기", data=hc.build_xlsx(shown),
-                   file_name=f"호칭별_기간_{res['name']}.xlsx",
+                   file_name=fname("호칭별_기간", res["name"], st.session_state.get("period", ""), "xlsx"),
                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ── 호칭 망라 목록 ──
@@ -202,7 +231,7 @@ if mgr:
     with st.expander(f"성명 앞에 나온 호칭 ({len(mgr['pre'])}개, 인용문 호칭 아님)"):
         st.dataframe(pd.DataFrame(mgr["pre"], columns=mgr["PT"]), width="stretch", hide_index=True)
     st.download_button("망라 목록 엑셀로 내려받기", data=mg.mangra_xlsx(mgr), key="mg_x",
-                       file_name=f"호칭_망라목록_{mgr['name']}.xlsx",
+                       file_name=fname("호칭_망라목록", mgr["name"], st.session_state.get("period", ""), "xlsx"),
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ── 동성 동호칭 타인 기사 ──
@@ -226,7 +255,7 @@ if same:
             st.dataframe(pd.DataFrame(same["rows"], columns=same["T"]), width="stretch", hide_index=True)
         c1, c2 = st.columns(2)
         c1.download_button("엑셀로 내려받기 (보기용)", data=hc.same_xlsx(same), key="same_x",
-                           file_name=f"동성동호칭_타인_기사_{st.session_state['name']}.xlsx",
+                           file_name=fname("동성동호칭_타인_기사", st.session_state["name"], st.session_state.get("period", ""), "xlsx"),
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         c2.download_button("CSV로 내려받기 (매직박스에 올리는 용)", data=hc.same_csv(same), key="same_c",
-                           file_name=f"동성동호칭_타인_기사_{st.session_state['name']}.csv", mime="text/csv")
+                           file_name=fname("동성동호칭_타인_기사", st.session_state["name"], st.session_state.get("period", ""), "csv"), mime="text/csv")
